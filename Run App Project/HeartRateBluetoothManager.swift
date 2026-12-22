@@ -29,6 +29,7 @@ final class HeartRateBluetoothManager: NSObject {
     var connectionState: HeartRateConnectionState = .idle
     var connectedDeviceName: String?
     var heartRate: Int?
+    var lastHeartRateReceivedAt: Date?
     var discoveredDevices: [DiscoveredHeartRateDevice] = []
     var statusMessage: String = "심박계를 연결해 주세요."
     var isShowingConnectionMenu = false
@@ -44,6 +45,16 @@ final class HeartRateBluetoothManager: NSObject {
 
     var hasActiveConnection: Bool {
         connectionState == .connected || connectionState == .connecting || connectionState == .reconnecting
+    }
+
+    func isReceivingHeartRate(at date: Date = Date()) -> Bool {
+        guard let lastHeartRateReceivedAt else { return false }
+        return date.timeIntervalSince(lastHeartRateReceivedAt) < 3
+    }
+
+    private func clearHeartRate() {
+        heartRate = nil
+        lastHeartRateReceivedAt = nil
     }
 
     override init() {
@@ -104,7 +115,7 @@ final class HeartRateBluetoothManager: NSObject {
         }
 
         connectedPeripheral = nil
-        heartRate = nil
+        clearHeartRate()
         connectedDeviceName = nil
         connectionState = .idle
         statusMessage = "연결이 해제되었습니다."
@@ -145,7 +156,7 @@ final class HeartRateBluetoothManager: NSObject {
         connectedPeripheral = peripheral
         peripheral.delegate = self
         connectedDeviceName = displayName
-        heartRate = nil
+        clearHeartRate()
         shouldAutoReconnect = true
         connectionState = savedDeviceID == peripheral.identifier ? .reconnecting : .connecting
         statusMessage = "\(displayName)에 연결하는 중..."
@@ -216,15 +227,15 @@ final class HeartRateBluetoothManager: NSObject {
         case .poweredOff:
             connectionState = .bluetoothOff
             statusMessage = "블루투스가 꺼져 있습니다."
-            heartRate = nil
+            clearHeartRate()
         case .unauthorized:
             connectionState = .unauthorized
             statusMessage = "블루투스 권한이 필요합니다."
-            heartRate = nil
+            clearHeartRate()
         case .unsupported:
             connectionState = .bluetoothUnavailable
             statusMessage = "이 기기는 블루투스를 지원하지 않습니다."
-            heartRate = nil
+            clearHeartRate()
         case .resetting, .unknown:
             connectionState = .idle
             statusMessage = "블루투스 상태를 확인하는 중..."
@@ -315,7 +326,7 @@ extension HeartRateBluetoothManager: CBCentralManagerDelegate {
         error: Error?
     ) {
         Task { @MainActor in
-            self.heartRate = nil
+            self.clearHeartRate()
             if self.shouldAutoReconnect, peripheral.identifier == self.savedDeviceID {
                 self.connectionState = .reconnecting
                 self.statusMessage = "연결에 실패했습니다. 다시 시도합니다."
@@ -335,7 +346,7 @@ extension HeartRateBluetoothManager: CBCentralManagerDelegate {
         error: Error?
     ) {
         Task { @MainActor in
-            self.heartRate = nil
+            self.clearHeartRate()
             self.connectedPeripheral = nil
 
             if self.shouldAutoReconnect, peripheral.identifier == self.savedDeviceID {
@@ -400,6 +411,7 @@ extension HeartRateBluetoothManager: CBPeripheralDelegate {
                 return
             }
             self.heartRate = bpm
+            self.lastHeartRateReceivedAt = Date()
             self.statusMessage = "연결됨"
         }
     }

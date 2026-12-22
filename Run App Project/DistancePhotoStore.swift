@@ -51,13 +51,6 @@ enum DistancePhotoSlot: Int, CaseIterable, Identifiable {
         }
     }
 
-    var subtitle: String {
-        switch self {
-        case .first: return "첫 40분 후"
-        case .second: return "두 번째 40분 후"
-        }
-    }
-
     fileprivate var fileName: String {
         "distance-\(rawValue).jpg"
     }

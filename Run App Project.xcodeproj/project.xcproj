@@ -44,7 +44,7 @@
         "ENABLE_PREVIEWS": "YES",
         "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
-        "INFOPLIST_KEY_CFBundleDisplayName": "RUN FUN",
+        "INFOPLIST_KEY_CFBundleDisplayName": "달려말라바",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.utilities",
         "INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription": "심박계와 연결하여 심박수를 표시하려면 블루투스가 필요합니다.",
         "INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription": "심박계와 연결하여 심박수를 표시하려면 블루투스가 필요합니다.",

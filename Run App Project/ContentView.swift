@@ -116,11 +116,14 @@ struct ContentView: View {
                     Text(heartRateText)
                         .font(.system(size: 94, weight: .bold, design: .rounded))
                         .monospacedDigit()
+                        .foregroundStyle(heartRateColor)
                         .contentTransition(.numericText())
                         .animation(.snappy, value: monitor.heartRate)
+                    heartRateZoneBar
                     Text("BPM")
                         .font(.title3.weight(.medium))
                         .foregroundStyle(.secondary)
+                    blinkingHeartRateDot
                 }
 
                 HStack(spacing: 12) {
@@ -201,9 +204,6 @@ struct ContentView: View {
 
             Text(slot.title)
                 .font(.subheadline.weight(.semibold))
-            Text(slot.subtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
     }
@@ -297,11 +297,65 @@ struct ContentView: View {
         )
     }
 
+    private var blinkingHeartRateDot: some View {
+        TimelineView(.periodic(from: .now, by: 0.6)) { context in
+            let isReceiving = monitor.isReceivingHeartRate(at: context.date)
+            let isVisible = Int(context.date.timeIntervalSinceReferenceDate / 0.6).isMultiple(of: 2)
+            Circle()
+                .fill(Color.red)
+                .frame(width: 10, height: 10)
+                .opacity(isReceiving ? (isVisible ? 1 : 0.18) : 0)
+                .accessibilityHidden(true)
+        }
+        .padding(.top, 6)
+    }
+
     private var heartRateText: String {
         if let heartRate = monitor.heartRate {
             return "\(heartRate)"
         }
         return "--"
+    }
+
+    private var heartRateColor: Color {
+        guard let zoneIndex = currentHeartRateZoneIndex else { return .primary }
+        return heartRateZoneColors[zoneIndex]
+    }
+
+    private var heartRateZoneBar: some View {
+        HStack(spacing: 6) {
+            ForEach(heartRateZoneColors.indices, id: \.self) { index in
+                Capsule()
+                    .fill(heartRateZoneColors[index])
+                    .frame(width: 28, height: currentHeartRateZoneIndex == index ? 8 : 3)
+            }
+        }
+        .padding(.top, 2)
+        .animation(.snappy, value: currentHeartRateZoneIndex)
+        .accessibilityHidden(true)
+    }
+
+    private var currentHeartRateZoneIndex: Int? {
+        guard let heartRate = monitor.heartRate else { return nil }
+        switch heartRate {
+        case ...130: return 0
+        case ...140: return 1
+        case ...150: return 2
+        case ...160: return 3
+        case ...170: return 4
+        default: return 5
+        }
+    }
+
+    private var heartRateZoneColors: [Color] {
+        [
+            Color(red: 0.16, green: 0.62, blue: 0.28),
+            Color(red: 0.46, green: 0.68, blue: 0.16),
+            Color(red: 0.84, green: 0.68, blue: 0.08),
+            Color(red: 0.92, green: 0.48, blue: 0.08),
+            Color(red: 0.90, green: 0.28, blue: 0.10),
+            Color(red: 0.82, green: 0.12, blue: 0.14)
+        ]
     }
 
     private var scanPlaceholder: String {
