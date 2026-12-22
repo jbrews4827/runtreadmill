@@ -48,6 +48,7 @@
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.utilities",
         "INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription": "심박계와 연결하여 심박수를 표시하려면 블루투스가 필요합니다.",
         "INFOPLIST_KEY_NSBluetoothPeripheralUsageDescription": "심박계와 연결하여 심박수를 표시하려면 블루투스가 필요합니다.",
+        "INFOPLIST_KEY_NSCameraUsageDescription": "트레드밀 거리 화면을 찍어 로컬에 저장하려면 카메라가 필요합니다.",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]": "YES",
         "INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]": "YES",
