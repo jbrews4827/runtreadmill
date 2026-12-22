@@ -4,6 +4,85 @@ import AVFoundation
 #if os(iOS)
 import UIKit
 
+enum IOSCameraWarmup {
+    static func prepare() {
+        IOSCameraSession.shared.prepare()
+    }
+
+    static func stop() {
+        IOSCameraSession.shared.stop()
+    }
+}
+
+private final class IOSCameraSession {
+    static let shared = IOSCameraSession()
+
+    let session = AVCaptureSession()
+    let photoOutput = AVCapturePhotoOutput()
+    let sessionQueue = DispatchQueue(label: "runfun.camera.session")
+
+    private var captureDevice: AVCaptureDevice?
+    private var isConfigured = false
+
+    func prepare() {
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.configureIfNeeded() else { return }
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
+        }
+    }
+
+    func stop() {
+        sessionQueue.async { [weak self] in
+            guard let self, self.session.isRunning else { return }
+            self.session.stopRunning()
+        }
+    }
+
+    func configureIfNeeded() -> Bool {
+        if isConfigured {
+            return true
+        }
+
+        session.beginConfiguration()
+        session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .high
+
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+                ?? AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input),
+              session.canAddOutput(photoOutput) else {
+            session.commitConfiguration()
+            return false
+        }
+
+        session.addInput(input)
+        session.addOutput(photoOutput)
+        captureDevice = device
+        session.commitConfiguration()
+        applyDefaultZoom(on: device)
+        isConfigured = true
+        return true
+    }
+
+    private func applyDefaultZoom(on device: AVCaptureDevice) {
+        do {
+            try device.lockForConfiguration()
+            let targetZoom: CGFloat = 2.0
+            let minZoom = device.minAvailableVideoZoomFactor
+            let maxZoom = device.activeFormat.videoMaxZoomFactor
+            device.videoZoomFactor = min(max(targetZoom, minZoom), maxZoom)
+            device.unlockForConfiguration()
+        } catch {
+            // Keep the default zoom if the device cannot apply 2x.
+        }
+    }
+}
+
 struct CameraPicker: UIViewControllerRepresentable {
     var onImage: (UIImage) -> Void
     var onCancel: () -> Void
@@ -22,11 +101,12 @@ final class IOSCameraViewController: UIViewController, AVCapturePhotoCaptureDele
     var onImage: ((UIImage) -> Void)?
     var onCancel: (() -> Void)?
 
-    private let session = AVCaptureSession()
-    private let photoOutput = AVCapturePhotoOutput()
-    private let sessionQueue = DispatchQueue(label: "runfun.camera.session")
+    private let cameraSession = IOSCameraSession.shared
+    private var session: AVCaptureSession { cameraSession.session }
+    private var photoOutput: AVCapturePhotoOutput { cameraSession.photoOutput }
+    private var sessionQueue: DispatchQueue { cameraSession.sessionQueue }
     private var previewLayer: AVCaptureVideoPreviewLayer?
-    private var captureDevice: AVCaptureDevice?
+    private var isCameraVisible = false
     private let captureButton = UIButton(type: .system)
     private let cancelButton = UIButton(type: .system)
     private let guideOverlay = UIView()
@@ -38,7 +118,9 @@ final class IOSCameraViewController: UIViewController, AVCapturePhotoCaptureDele
         view.backgroundColor = .black
         configureGuideOverlay()
         configureControls()
-        requestCameraAccessAndStart()
+        observeSessionNotifications()
+        attachPreviewIfNeeded()
+        IOSCameraWarmup.prepare()
     }
 
     override func viewDidLayoutSubviews() {
@@ -51,24 +133,61 @@ final class IOSCameraViewController: UIViewController, AVCapturePhotoCaptureDele
         view.bringSubviewToFront(captureButton)
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        sessionQueue.async { [session] in
-            if session.isRunning {
-                session.stopRunning()
-            }
-        }
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        isCameraVisible = true
+        attachPreviewIfNeeded()
+        requestCameraAccessAndStart()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        isCameraVisible = true
+        requestCameraAccessAndStart()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        isCameraVisible = false
+        IOSCameraWarmup.stop()
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    private func observeSessionNotifications() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(sessionInterruptionEnded),
+            name: AVCaptureSession.interruptionEndedNotification,
+            object: session
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(sessionRuntimeError),
+            name: AVCaptureSession.runtimeErrorNotification,
+            object: session
+        )
+    }
+
+    @objc private func sessionInterruptionEnded() {
+        startSessionIfVisible()
+    }
+
+    @objc private func sessionRuntimeError() {
+        startSessionIfVisible()
     }
 
     private func requestCameraAccessAndStart() {
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
-            configureSession()
+            startSessionIfVisible()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 DispatchQueue.main.async {
                     if granted {
-                        self?.configureSession()
+                        self?.startSessionIfVisible()
                     } else {
                         self?.onCancel?()
                     }
@@ -79,55 +198,48 @@ final class IOSCameraViewController: UIViewController, AVCapturePhotoCaptureDele
         }
     }
 
-    private func configureSession() {
+    private func startSessionIfVisible() {
+        guard isCameraVisible else { return }
+
         sessionQueue.async { [weak self] in
             guard let self else { return }
 
-            self.session.beginConfiguration()
-            self.session.sessionPreset = .photo
-
-            guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
-                    ?? AVCaptureDevice.default(for: .video),
-                  let input = try? AVCaptureDeviceInput(device: device),
-                  self.session.canAddInput(input),
-                  self.session.canAddOutput(self.photoOutput) else {
-                self.session.commitConfiguration()
+            guard self.cameraSession.configureIfNeeded() else {
                 DispatchQueue.main.async {
                     self.onCancel?()
                 }
                 return
             }
 
-            self.session.addInput(input)
-            self.session.addOutput(self.photoOutput)
-            self.captureDevice = device
-            self.session.commitConfiguration()
-            self.applyDefaultZoom(on: device)
-
             DispatchQueue.main.async {
-                let preview = AVCaptureVideoPreviewLayer(session: self.session)
-                preview.videoGravity = .resizeAspectFill
-                preview.frame = self.view.bounds
-                self.view.layer.insertSublayer(preview, at: 0)
-                self.previewLayer = preview
-                self.updatePreviewOrientation()
+                self.attachPreviewIfNeeded()
             }
 
-            self.session.startRunning()
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
+
+            DispatchQueue.main.async {
+                guard self.isCameraVisible else {
+                    IOSCameraWarmup.stop()
+                    return
+                }
+                self.attachPreviewIfNeeded()
+            }
         }
     }
 
-    private func applyDefaultZoom(on device: AVCaptureDevice) {
-        do {
-            try device.lockForConfiguration()
-            let targetZoom: CGFloat = 2.0
-            let minZoom = device.minAvailableVideoZoomFactor
-            let maxZoom = device.activeFormat.videoMaxZoomFactor
-            device.videoZoomFactor = min(max(targetZoom, minZoom), maxZoom)
-            device.unlockForConfiguration()
-        } catch {
-            // Keep the default zoom if the device cannot apply 2x.
+    private func attachPreviewIfNeeded() {
+        if previewLayer == nil {
+            let preview = AVCaptureVideoPreviewLayer(session: session)
+            preview.videoGravity = .resizeAspectFill
+            view.layer.insertSublayer(preview, at: 0)
+            previewLayer = preview
         }
+
+        previewLayer?.frame = view.bounds
+        updatePreviewOrientation()
+        view.setNeedsLayout()
     }
 
     private func configureGuideOverlay() {
@@ -280,7 +392,6 @@ final class MacCameraViewController: NSViewController, AVCapturePhotoCaptureDele
     override func viewDidLoad() {
         super.viewDidLoad()
         configureGuideOverlay()
-        configureSession()
         configureControls()
     }
 
@@ -290,8 +401,17 @@ final class MacCameraViewController: NSViewController, AVCapturePhotoCaptureDele
         layoutGuideOverlay()
     }
 
-    override func viewWillDisappear() {
-        super.viewWillDisappear()
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        if previewLayer == nil {
+            configureSession()
+        } else if !session.isRunning {
+            session.startRunning()
+        }
+    }
+
+    override func viewDidDisappear() {
+        super.viewDidDisappear()
         if session.isRunning {
             session.stopRunning()
         }

@@ -176,7 +176,9 @@ struct ContentView: View {
     }
 
     private func photoSlotView(_ slot: DistancePhotoSlot) -> some View {
-        VStack(spacing: 8) {
+        let isActive = isShowingCamera && activePhotoSlot == slot
+
+        return VStack(spacing: 8) {
             Button {
                 startCapture(for: slot)
             } label: {
@@ -200,7 +202,10 @@ struct ContentView: View {
                 .frame(width: 144, height: 144)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PhotoSlotButtonStyle(isActive: isActive))
+            .sensoryFeedback(.impact(weight: .medium), trigger: isActive) { _, now in
+                now
+            }
 
             Text(slot.title)
                 .font(.subheadline.weight(.semibold))
@@ -287,6 +292,9 @@ struct ContentView: View {
         #endif
         photoStore.captureErrorMessage = nil
         activePhotoSlot = slot
+        #if os(iOS)
+        IOSCameraWarmup.prepare()
+        #endif
         isShowingCamera = true
     }
 
@@ -369,6 +377,30 @@ struct ContentView: View {
         default:
             return "주변 심박계를 찾는 중..."
         }
+    }
+}
+
+private struct PhotoSlotButtonStyle: ButtonStyle {
+    var isActive: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isPressed = configuration.isPressed || isActive
+
+        configuration.label
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.black.opacity(isPressed ? 0.32 : 0))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(
+                        isPressed ? Color.primary : Color.primary.opacity(0.18),
+                        lineWidth: isPressed ? 4 : 1
+                    )
+            }
+            .scaleEffect(isPressed ? 0.9 : 1)
+            .shadow(color: .black.opacity(isPressed ? 0.28 : 0), radius: isPressed ? 10 : 0, y: isPressed ? 4 : 0)
+            .animation(.easeOut(duration: 0.12), value: isPressed)
     }
 }
 
