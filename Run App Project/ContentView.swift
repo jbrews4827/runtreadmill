@@ -1,30 +1,35 @@
 import SwiftUI
-#if os(iOS)
-import UIKit
-#endif
+import AVFoundation
 
 struct ContentView: View {
     @State private var monitor = HeartRateBluetoothManager()
     @State private var photoStore = DistancePhotoStore()
+    @State private var themeStore = BackgroundThemeStore()
     @State private var activePhotoSlot: DistancePhotoSlot?
     @State private var isShowingCamera = false
     @State private var isShowingClearConfirm = false
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 16) {
+                #if os(iOS)
+                Text("RUN FUN")
+                    .font(.largeTitle.weight(.bold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                #endif
+                backgroundPicker
                 heartRateSection
                 distancePhotoSection
             }
-            .padding()
+            .padding(.horizontal)
+            .padding(.bottom)
+            .padding(.top, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(themeStore.selected.color.ignoresSafeArea())
             .navigationTitle("RUN FUN")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("연결") {
-                        monitor.openConnectionMenu()
-                    }
-                }
-            }
+            #if os(iOS)
+            .toolbar(.hidden, for: .navigationBar)
+            #endif
             .sheet(isPresented: connectionSheetPresented) {
                 NavigationStack {
                     connectionMenu
@@ -41,6 +46,7 @@ struct ContentView: View {
                 .onAppear {
                     monitor.startScanning()
                 }
+                .background(themeStore.selected.color.ignoresSafeArea())
             }
             #if os(iOS)
             .fullScreenCover(isPresented: $isShowingCamera) {
@@ -60,6 +66,41 @@ struct ContentView: View {
         }
     }
 
+    private var backgroundPicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("배경색")
+                .font(.headline)
+            HStack(spacing: 14) {
+                ForEach(BackgroundTheme.allCases) { theme in
+                    Button {
+                        themeStore.selected = theme
+                    } label: {
+                        VStack(spacing: 6) {
+                            Circle()
+                                .fill(theme.color)
+                                .frame(width: 34, height: 34)
+                                .overlay {
+                                    Circle()
+                                        .strokeBorder(
+                                            themeStore.selected == theme ? Color.primary.opacity(0.7) : Color.primary.opacity(0.18),
+                                            lineWidth: themeStore.selected == theme ? 2.5 : 1
+                                        )
+                                }
+                            Text(theme.name)
+                                .font(.caption2)
+                                .foregroundStyle(themeStore.selected == theme ? .primary : .secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(theme.name)
+                    .accessibilityAddTraits(themeStore.selected == theme ? .isSelected : [])
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var heartRateSection: some View {
         VStack(spacing: 16) {
             if monitor.hasActiveConnection {
@@ -73,7 +114,7 @@ struct ContentView: View {
 
                 VStack(spacing: 4) {
                     Text(heartRateText)
-                        .font(.system(size: 72, weight: .bold, design: .rounded))
+                        .font(.system(size: 94, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .animation(.snappy, value: monitor.heartRate)
@@ -105,7 +146,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("달린 거리")
                 .font(.headline)
-            Text("트레드밀은 40분 단위입니다. 중간에 한 번, 끝난 뒤 한 번 거리 화면을 찍어 저장하세요.")
+            Text("중간에 한 번, 끝난 뒤 한 번 거리 화면을 찍어 저장하세요.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
 
@@ -142,7 +183,7 @@ struct ContentView: View {
                     if let image = photoStore.image(for: slot) {
                         Image(platformImage: image)
                             .resizable()
-                            .scaledToFill()
+                            .scaledToFit()
                     } else {
                         VStack(spacing: 6) {
                             Image(systemName: "camera")
@@ -153,7 +194,7 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                     }
                 }
-                .frame(width: 96, height: 96)
+                .frame(width: 144, height: 144)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
             .buttonStyle(.plain)
@@ -210,6 +251,8 @@ struct ContentView: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(themeStore.selected.color)
         .overlay(alignment: .bottom) {
             if monitor.connectionState == .scanning || monitor.connectionState == .reconnecting {
                 Text("검색 중...")
@@ -237,7 +280,7 @@ struct ContentView: View {
 
     private func startCapture(for slot: DistancePhotoSlot) {
         #if os(iOS)
-        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+        guard AVCaptureDevice.default(for: .video) != nil else {
             photoStore.captureErrorMessage = "이 기기에서는 카메라를 사용할 수 없습니다."
             return
         }

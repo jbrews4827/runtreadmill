@@ -10,6 +10,34 @@ import AppKit
 typealias PlatformImage = NSImage
 #endif
 
+enum DistancePhotoGuide {
+    static let cardAspectRatio: CGFloat = 85.6 / 53.98
+    static let heightFraction: CGFloat = 1.0 / 3.0
+    static let horizontalInset: CGFloat = 18
+
+    static func cardRect(in bounds: CGRect) -> CGRect {
+        let maxWidth = max(1, bounds.width - horizontalInset * 2)
+        let targetHeight = max(1, bounds.height * heightFraction)
+        var width = min(maxWidth, targetHeight * cardAspectRatio)
+        var height = width / cardAspectRatio
+        if height > targetHeight {
+            height = targetHeight
+            width = height * cardAspectRatio
+        }
+
+        return CGRect(
+            x: bounds.midX - width / 2,
+            y: bounds.midY - height / 2,
+            width: width,
+            height: height
+        )
+    }
+
+    static func cornerRadius(for cardWidth: CGFloat) -> CGFloat {
+        max(8, cardWidth * 0.037)
+    }
+}
+
 enum DistancePhotoSlot: Int, CaseIterable, Identifiable {
     case first = 1
     case second = 2
@@ -106,7 +134,8 @@ final class DistancePhotoStore {
     }
 
     private func compressedJPEGData(from image: PlatformImage) -> Data? {
-        guard let resized = resizedImage(from: image) else { return nil }
+        guard let cropped = centerCroppedImage(from: image),
+              let resized = resizedImage(from: cropped) else { return nil }
         #if canImport(UIKit)
         return resized.jpegData(compressionQuality: Self.jpegQuality)
         #elseif canImport(AppKit)
@@ -117,6 +146,50 @@ final class DistancePhotoStore {
         return nil
         #endif
     }
+
+    private func centerCroppedImage(from image: PlatformImage) -> PlatformImage? {
+        #if canImport(UIKit)
+        let normalized = normalizedImage(image)
+        guard let cgImage = normalized.cgImage else { return nil }
+        let pixelWidth = CGFloat(cgImage.width)
+        let pixelHeight = CGFloat(cgImage.height)
+        guard pixelWidth > 1, pixelHeight > 1 else { return nil }
+
+        let cropRect = DistancePhotoGuide.cardRect(
+            in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
+        ).integral
+
+        guard let cropped = cgImage.cropping(to: cropRect) else { return nil }
+        return UIImage(cgImage: cropped, scale: 1, orientation: .up)
+        #elseif canImport(AppKit)
+        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let pixelWidth = CGFloat(cgImage.width)
+        let pixelHeight = CGFloat(cgImage.height)
+        guard pixelWidth > 1, pixelHeight > 1 else { return nil }
+
+        let cropRect = DistancePhotoGuide.cardRect(
+            in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
+        ).integral
+
+        guard let cropped = cgImage.cropping(to: cropRect) else { return nil }
+        return NSImage(cgImage: cropped, size: NSSize(width: cropped.width, height: cropped.height))
+        #else
+        return nil
+        #endif
+    }
+
+    #if canImport(UIKit)
+    private func normalizedImage(_ image: UIImage) -> UIImage {
+        guard image.imageOrientation != .up else { return image }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = image.scale
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: image.size, format: format)
+        return renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+    }
+    #endif
 
     private func resizedImage(from image: PlatformImage) -> PlatformImage? {
         let size = image.size
