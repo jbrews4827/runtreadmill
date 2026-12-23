@@ -265,17 +265,17 @@ final class IOSCameraViewController: UIViewController, AVCapturePhotoCaptureDele
     }
 
     private func layoutGuideOverlay() {
-        let cardRect = DistancePhotoGuide.cardRect(in: view.bounds)
-        let cornerRadius = DistancePhotoGuide.cornerRadius(for: cardRect.width)
-        let cardPath = UIBezierPath(roundedRect: cardRect, cornerRadius: cornerRadius)
+        let guideRect = DistancePhotoGuide.guideRect(in: view.bounds)
+        let cornerRadius = DistancePhotoGuide.cornerRadius(for: guideRect.width)
+        let guidePath = UIBezierPath(roundedRect: guideRect, cornerRadius: cornerRadius)
 
         let dimPath = UIBezierPath(rect: view.bounds)
-        dimPath.append(cardPath)
+        dimPath.append(guidePath)
         dimLayer.frame = view.bounds
         dimLayer.path = dimPath.cgPath
 
         borderLayer.frame = view.bounds
-        borderLayer.path = cardPath.cgPath
+        borderLayer.path = guidePath.cgPath
     }
 
     private func configureControls() {
@@ -456,10 +456,10 @@ final class MacCameraViewController: NSViewController, AVCapturePhotoCaptureDele
 
     private func layoutGuideOverlay() {
         let previewBounds = view.bounds.insetBy(dx: 0, dy: 72)
-        let cardRect = DistancePhotoGuide.cardRect(in: previewBounds)
-        let cornerRadius = DistancePhotoGuide.cornerRadius(for: cardRect.width)
-        let cardPath = CGPath(
-            roundedRect: cardRect,
+        let guideRect = DistancePhotoGuide.guideRect(in: previewBounds)
+        let cornerRadius = DistancePhotoGuide.cornerRadius(for: guideRect.width)
+        let guidePath = CGPath(
+            roundedRect: guideRect,
             cornerWidth: cornerRadius,
             cornerHeight: cornerRadius,
             transform: nil
@@ -467,12 +467,12 @@ final class MacCameraViewController: NSViewController, AVCapturePhotoCaptureDele
 
         let dimPath = CGMutablePath()
         dimPath.addRect(view.bounds)
-        dimPath.addPath(cardPath)
+        dimPath.addPath(guidePath)
 
         dimLayer.frame = view.bounds
         dimLayer.path = dimPath
         borderLayer.frame = view.bounds
-        borderLayer.path = cardPath
+        borderLayer.path = guidePath
     }
 
     private func configureControls() {

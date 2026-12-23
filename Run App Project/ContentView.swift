@@ -19,7 +19,9 @@ struct ContentView: View {
                 #endif
                 backgroundPicker
                 heartRateSection
+                    .padding(.top, 28)
                 distancePhotoSection
+                    .padding(.top, 28)
             }
             .padding(.horizontal)
             .padding(.bottom)
@@ -68,8 +70,6 @@ struct ContentView: View {
 
     private var backgroundPicker: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("배경색")
-                .font(.headline)
             HStack(spacing: 14) {
                 ForEach(BackgroundTheme.allCases) { theme in
                     Button {
@@ -147,11 +147,15 @@ struct ContentView: View {
 
     private var distancePhotoSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("달린 거리")
-                .font(.headline)
             Text("중간에 한 번, 끝난 뒤 한 번 거리 화면을 찍어 저장하세요.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+
+            if photoStore.firstImage != nil || photoStore.secondImage != nil {
+                totalDistanceView
+            }
 
             HStack(spacing: 16) {
                 ForEach(DistancePhotoSlot.allCases) { slot in
@@ -161,6 +165,10 @@ struct ContentView: View {
 
             if let message = photoStore.captureErrorMessage {
                 Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            } else if photoStore.hasUnrecognizedPhoto {
+                Text("사진에서 거리를 읽지 못했습니다.")
                     .font(.footnote)
                     .foregroundStyle(.red)
             }
@@ -209,8 +217,50 @@ struct ContentView: View {
 
             Text(slot.title)
                 .font(.subheadline.weight(.semibold))
+            Text(slotDistanceText(for: slot))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var totalDistanceView: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("총 달린 거리")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Text(totalDistanceText)
+                .font(.title2.weight(.bold))
+                .monospacedDigit()
+        }
+    }
+
+    private var totalDistanceText: String {
+        if !photoStore.recognizingSlots.isEmpty && photoStore.totalDistance == nil {
+            return "인식 중..."
+        }
+        if let total = photoStore.totalDistance {
+            return distanceText(total)
+        }
+        return "-- km"
+    }
+
+    private func slotDistanceText(for slot: DistancePhotoSlot) -> String {
+        if photoStore.recognizingSlots.contains(slot) {
+            return "인식 중..."
+        }
+        if let distance = photoStore.distance(for: slot) {
+            return distanceText(distance)
+        }
+        if photoStore.image(for: slot) != nil {
+            return "인식 실패"
+        }
+        return " "
+    }
+
+    private func distanceText(_ value: Double) -> String {
+        String(format: "%.2f km", value)
     }
 
     private var connectionMenu: some View {

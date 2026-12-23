@@ -11,30 +11,26 @@ typealias PlatformImage = NSImage
 #endif
 
 enum DistancePhotoGuide {
-    static let cardAspectRatio: CGFloat = 85.6 / 53.98
     static let heightFraction: CGFloat = 1.0 / 3.0
+    static let sizeScale: CGFloat = 1.1
     static let horizontalInset: CGFloat = 18
 
-    static func cardRect(in bounds: CGRect) -> CGRect {
+    static func guideRect(in bounds: CGRect) -> CGRect {
         let maxWidth = max(1, bounds.width - horizontalInset * 2)
         let targetHeight = max(1, bounds.height * heightFraction)
-        var width = min(maxWidth, targetHeight * cardAspectRatio)
-        var height = width / cardAspectRatio
-        if height > targetHeight {
-            height = targetHeight
-            width = height * cardAspectRatio
-        }
+        let baseSide = min(maxWidth, targetHeight)
+        let side = min(baseSide * sizeScale, maxWidth, bounds.height)
 
         return CGRect(
-            x: bounds.midX - width / 2,
-            y: bounds.midY - height / 2,
-            width: width,
-            height: height
+            x: bounds.midX - side / 2,
+            y: bounds.midY - side / 2,
+            width: side,
+            height: side
         )
     }
 
-    static func cornerRadius(for cardWidth: CGFloat) -> CGFloat {
-        max(8, cardWidth * 0.037)
+    static func cornerRadius(for side: CGFloat) -> CGFloat {
+        max(10, side * 0.04)
     }
 }
 
@@ -63,7 +59,10 @@ final class DistancePhotoStore {
 
     var firstImage: PlatformImage?
     var secondImage: PlatformImage?
+    var firstDistance: Double?
+    var secondDistance: Double?
     var captureErrorMessage: String?
+    var recognizingSlots: Set<DistancePhotoSlot> = []
 
     private let folderURL: URL
 
@@ -73,6 +72,7 @@ final class DistancePhotoStore {
         folderURL = base.appendingPathComponent("RunDistancePhotos", isDirectory: true)
         try? FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
         loadSavedPhotos()
+        recognizeMissingDistances()
     }
 
     func image(for slot: DistancePhotoSlot) -> PlatformImage? {
@@ -82,8 +82,62 @@ final class DistancePhotoStore {
         }
     }
 
+    func distance(for slot: DistancePhotoSlot) -> Double? {
+        switch slot {
+        case .first: return firstDistance
+        case .second: return secondDistance
+        }
+    }
+
+    var totalDistance: Double? {
+        let values = DistancePhotoSlot.allCases.compactMap { slot -> Double? in
+            guard image(for: slot) != nil else { return nil }
+            return distance(for: slot)
+        }
+        guard !values.isEmpty else { return nil }
+        return values.reduce(0, +)
+    }
+
+    var hasUnrecognizedPhoto: Bool {
+        DistancePhotoSlot.allCases.contains { slot in
+            image(for: slot) != nil && distance(for: slot) == nil && !recognizingSlots.contains(slot)
+        }
+    }
+
     func save(_ image: PlatformImage, for slot: DistancePhotoSlot) {
-        guard let data = compressedJPEGData(from: image) else {
+        recognizingSlots.insert(slot)
+        setDistance(nil, for: slot)
+        captureErrorMessage = nil
+
+        Task {
+            await saveAndRecognize(image, for: slot)
+        }
+    }
+
+    func clearAll() {
+        for slot in DistancePhotoSlot.allCases {
+            try? FileManager.default.removeItem(at: fileURL(for: slot))
+            try? FileManager.default.removeItem(at: distanceFileURL(for: slot))
+        }
+        firstImage = nil
+        secondImage = nil
+        firstDistance = nil
+        secondDistance = nil
+        recognizingSlots = []
+        captureErrorMessage = nil
+    }
+
+    private func saveAndRecognize(_ image: PlatformImage, for slot: DistancePhotoSlot) async {
+        guard let cropped = centerCroppedImage(from: image) else {
+            recognizingSlots.remove(slot)
+            captureErrorMessage = "사진을 저장하지 못했습니다."
+            return
+        }
+
+        let recognized = await DistanceOCR.recognizeDistance(in: cropped)
+
+        guard let data = compressedJPEGData(fromCropped: cropped) else {
+            recognizingSlots.remove(slot)
             captureErrorMessage = "사진을 저장하지 못했습니다."
             return
         }
@@ -96,24 +150,34 @@ final class DistancePhotoStore {
             case .first: firstImage = stored
             case .second: secondImage = stored
             }
-            captureErrorMessage = nil
+            setDistance(recognized, for: slot)
+            persistDistance(recognized, for: slot)
+            captureErrorMessage = recognized == nil ? "사진에서 거리를 읽지 못했습니다." : nil
         } catch {
             captureErrorMessage = "사진을 로컬에 저장하지 못했습니다."
         }
-    }
 
-    func clearAll() {
-        for slot in DistancePhotoSlot.allCases {
-            try? FileManager.default.removeItem(at: fileURL(for: slot))
-        }
-        firstImage = nil
-        secondImage = nil
-        captureErrorMessage = nil
+        recognizingSlots.remove(slot)
     }
 
     private func loadSavedPhotos() {
         firstImage = loadImage(for: .first)
         secondImage = loadImage(for: .second)
+        firstDistance = loadDistance(for: .first)
+        secondDistance = loadDistance(for: .second)
+    }
+
+    private func recognizeMissingDistances() {
+        for slot in DistancePhotoSlot.allCases {
+            guard let image = image(for: slot), distance(for: slot) == nil else { continue }
+            recognizingSlots.insert(slot)
+            Task {
+                let recognized = await DistanceOCR.recognizeDistance(in: image)
+                setDistance(recognized, for: slot)
+                persistDistance(recognized, for: slot)
+                recognizingSlots.remove(slot)
+            }
+        }
     }
 
     private func loadImage(for slot: DistancePhotoSlot) -> PlatformImage? {
@@ -126,9 +190,37 @@ final class DistancePhotoStore {
         folderURL.appendingPathComponent(slot.fileName)
     }
 
-    private func compressedJPEGData(from image: PlatformImage) -> Data? {
-        guard let cropped = centerCroppedImage(from: image),
-              let resized = resizedImage(from: cropped) else { return nil }
+    private func distanceFileURL(for slot: DistancePhotoSlot) -> URL {
+        folderURL.appendingPathComponent("distance-\(slot.rawValue).txt")
+    }
+
+    private func setDistance(_ value: Double?, for slot: DistancePhotoSlot) {
+        switch slot {
+        case .first: firstDistance = value
+        case .second: secondDistance = value
+        }
+    }
+
+    private func persistDistance(_ value: Double?, for slot: DistancePhotoSlot) {
+        let url = distanceFileURL(for: slot)
+        guard let value else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+
+        try? String(value).write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func loadDistance(for slot: DistancePhotoSlot) -> Double? {
+        guard image(for: slot) != nil,
+              let text = try? String(contentsOf: distanceFileURL(for: slot), encoding: .utf8) else {
+            return nil
+        }
+        return Double(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func compressedJPEGData(fromCropped cropped: PlatformImage) -> Data? {
+        guard let resized = resizedImage(from: cropped) else { return nil }
         #if canImport(UIKit)
         return resized.jpegData(compressionQuality: Self.jpegQuality)
         #elseif canImport(AppKit)
@@ -148,7 +240,7 @@ final class DistancePhotoStore {
         let pixelHeight = CGFloat(cgImage.height)
         guard pixelWidth > 1, pixelHeight > 1 else { return nil }
 
-        let cropRect = DistancePhotoGuide.cardRect(
+        let cropRect = DistancePhotoGuide.guideRect(
             in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
         ).integral
 
@@ -160,7 +252,7 @@ final class DistancePhotoStore {
         let pixelHeight = CGFloat(cgImage.height)
         guard pixelWidth > 1, pixelHeight > 1 else { return nil }
 
-        let cropRect = DistancePhotoGuide.cardRect(
+        let cropRect = DistancePhotoGuide.guideRect(
             in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight)
         ).integral
 
